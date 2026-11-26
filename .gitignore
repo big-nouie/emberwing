@@ -1,0 +1,13 @@
+# Local build output (MAKEFUN_OUTPUT_DIR=out node main.ts)
+out/
+out2/
+# Transcript bundles and keys never belong in the repository
+*.tar.gz
+wallet.json
+*keypair*.json
+.env
+.env.*
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+node_modules/
