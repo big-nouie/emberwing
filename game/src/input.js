@@ -1,161 +1,56 @@
-// Responsive keyboard + mouse flight control handler for EmberWing.
-// Supports simultaneous keyboard flight controls and smooth drag-to-steer mouse yoke,
-// plus one-shot toggle queues for flaps, gear, camera view, sortie skip, and restart.
+// Keyboard + drag-to-steer mouse flight yoke and one-shot cockpit control queue (incl. 1-6 sorties).
 
 import { clamp } from './math3d.js';
 
-export function createInputController(targetElement) {
+const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const TOGGLES = { KeyC: 'toggleCamera', KeyF: 'toggleFlaps', KeyG: 'toggleGear', KeyM: 'toggleMute', KeyH: 'toggleHelp', KeyR: 'restart', KeyN: 'nextSortie' };
+
+export function createInputController(el) {
   const keys = new Set();
-  const oneShots = {
-    toggleCamera: false,
-    toggleFlaps: false,
-    toggleGear: false,
-    toggleMute: false,
-    toggleHelp: false,
-    restart: false,
-    nextSortie: false,
-    selectSortie: -1,
+  const ones = { toggleCamera: false, toggleFlaps: false, toggleGear: false, toggleMute: false, toggleHelp: false, restart: false, nextSortie: false, selectSortie: -1 };
+  let dragging = false, mRoll = 0, mPitch = 0, mDrop = false, interacted = false, wheelThr = 0;
+
+  const setMouse = (e) => {
+    const r = el.getBoundingClientRect();
+    const nx = ((e.clientX - r.left) / Math.max(1, r.width)) * 2 - 1;
+    const ny = ((e.clientY - r.top) / Math.max(1, r.height)) * 2 - 1;
+    mRoll = Math.abs(nx) < 0.06 ? 0 : clamp(nx * 1.15, -1, 1);
+    mPitch = Math.abs(ny) < 0.06 ? 0 : clamp(ny * 1.15, -1, 1);
   };
 
-  let mouseDragging = false;
-  let mouseRoll = 0;
-  let mousePitch = 0;
-  let mouseDrop = false;
-  let hasPlayerInteracted = false;
-
-  const preventKeys = new Set([
-    'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  ]);
-
-  function onKeyDown(e) {
-    if (preventKeys.has(e.code)) e.preventDefault();
+  window.addEventListener('keydown', (e) => {
+    if (PREVENT.has(e.code)) e.preventDefault();
     if (!e.repeat) {
-      hasPlayerInteracted = true;
-      if (e.code === 'KeyC') oneShots.toggleCamera = true;
-      if (e.code === 'KeyF') oneShots.toggleFlaps = true;
-      if (e.code === 'KeyG') oneShots.toggleGear = true;
-      if (e.code === 'KeyM') oneShots.toggleMute = true;
-      if (e.code === 'KeyH') oneShots.toggleHelp = true;
-      if (e.code === 'KeyR') oneShots.restart = true;
-      if (e.code === 'KeyN') oneShots.nextSortie = true;
-      if (e.code === 'Digit1') oneShots.selectSortie = 0;
-      if (e.code === 'Digit2') oneShots.selectSortie = 1;
-      if (e.code === 'Digit3') oneShots.selectSortie = 2;
-      if (e.code === 'Digit4') oneShots.selectSortie = 3;
+      interacted = true;
+      if (TOGGLES[e.code]) ones[TOGGLES[e.code]] = true;
+      if (e.code.startsWith('Digit')) { const n = Number(e.code[5]); if (n >= 1 && n <= 6) ones.selectSortie = n - 1; }
     }
     keys.add(e.code);
-  }
-
-  function onKeyUp(e) {
-    keys.delete(e.code);
-  }
-
-  function onBlur() {
-    keys.clear();
-    mouseDragging = false;
-    mouseDrop = false;
-    mouseRoll = 0;
-    mousePitch = 0;
-  }
-
-  function updateMouseAxes(e) {
-    const rect = targetElement.getBoundingClientRect();
-    const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-    const ny = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1;
-    // Small deadzone near center for crisp hands-off tracking
-    mouseRoll = Math.abs(nx) < 0.06 ? 0 : clamp(nx * 1.15, -1, 1);
-    mousePitch = Math.abs(ny) < 0.06 ? 0 : clamp(ny * 1.15, -1, 1);
-  }
-
-  function onPointerDown(e) {
-    hasPlayerInteracted = true;
-    if (e.button === 2) {
-      mouseDrop = true;
-    } else if (e.button === 0) {
-      mouseDragging = true;
-      updateMouseAxes(e);
-    }
-  }
-
-  function onPointerMove(e) {
-    if (mouseDragging) updateMouseAxes(e);
-  }
-
-  function onPointerUp(e) {
-    if (e.button === 2) mouseDrop = false;
-    if (e.button === 0) {
-      mouseDragging = false;
-      mouseRoll = 0;
-      mousePitch = 0;
-    }
-  }
-
-  function onWheel(e) {
-    hasPlayerInteracted = true;
-    wheelThrottle += e.deltaY < 0 ? 0.08 : -0.08;
-  }
-
-  let wheelThrottle = 0;
-
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', onBlur);
-  targetElement.addEventListener('pointerdown', onPointerDown);
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-  targetElement.addEventListener('wheel', onWheel, { passive: true });
-  targetElement.addEventListener('contextmenu', (e) => e.preventDefault());
+  });
+  window.addEventListener('keyup', (e) => keys.delete(e.code));
+  window.addEventListener('blur', () => { keys.clear(); dragging = false; mDrop = false; mRoll = 0; mPitch = 0; });
+  el.addEventListener('pointerdown', (e) => { interacted = true; if (e.button === 2) mDrop = true; else if (e.button === 0) { dragging = true; setMouse(e); } });
+  window.addEventListener('pointermove', (e) => { if (dragging) setMouse(e); });
+  window.addEventListener('pointerup', (e) => { if (e.button === 2) mDrop = false; if (e.button === 0) { dragging = false; mRoll = 0; mPitch = 0; } });
+  el.addEventListener('wheel', (e) => { interacted = true; wheelThr += e.deltaY < 0 ? 0.08 : -0.08; }, { passive: true });
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
 
   function sample() {
-    let pitch = 0;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) pitch += 1;  // Pull stick back -> nose UP
-    if (keys.has('KeyW') || keys.has('ArrowUp'))   pitch -= 1;  // Push stick forward -> nose DOWN
-
-    let roll = 0;
-    if (keys.has('KeyD') || keys.has('ArrowRight')) roll += 1;
-    if (keys.has('KeyA') || keys.has('ArrowLeft'))  roll -= 1;
-
-    let yaw = 0;
-    if (keys.has('KeyE')) yaw += 1;
-    if (keys.has('KeyQ')) yaw -= 1;
-
-    let throttleDelta = 0;
-    if (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('Equal')) throttleDelta += 1;
-    if (keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('Minus')) throttleDelta -= 1;
-    if (Math.abs(wheelThrottle) > 0.001) {
-      throttleDelta += wheelThrottle * 8;
-      wheelThrottle = 0;
-    }
+    const pitch = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
+    const roll = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    const yaw = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0);
+    let throttleDelta = (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('Equal') ? 1 : 0)
+                      - (keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('Minus') ? 1 : 0);
+    if (Math.abs(wheelThr) > 0.001) { throttleDelta += wheelThr * 8; wheelThr = 0; }
 
     const out = {
-      pitch: clamp(pitch + (mouseDragging ? mousePitch : 0), -1, 1),
-      roll: clamp(roll + (mouseDragging ? mouseRoll : 0), -1, 1),
-      yaw,
-      throttleDelta,
-      throttleSet: null,
-      drop: keys.has('Space') || mouseDrop,
-      brakes: keys.has('KeyB'),
-      toggleCamera: oneShots.toggleCamera,
-      toggleFlaps: oneShots.toggleFlaps,
-      toggleGear: oneShots.toggleGear,
-      toggleMute: oneShots.toggleMute,
-      toggleHelp: oneShots.toggleHelp,
-      restart: oneShots.restart,
-      nextSortie: oneShots.nextSortie,
-      selectSortie: oneShots.selectSortie,
-      hasPlayerInteracted,
+      pitch: clamp(pitch + (dragging ? mPitch : 0), -1, 1),
+      roll: clamp(roll + (dragging ? mRoll : 0), -1, 1),
+      yaw, throttleDelta, throttleSet: null,
+      drop: keys.has('Space') || mDrop, brakes: keys.has('KeyB'),
+      ...ones, hasPlayerInteracted: interacted,
     };
-
-    // Consume one-shot triggers
-    oneShots.toggleCamera = false;
-    oneShots.toggleFlaps = false;
-    oneShots.toggleGear = false;
-    oneShots.toggleMute = false;
-    oneShots.toggleHelp = false;
-    oneShots.restart = false;
-    oneShots.nextSortie = false;
-    oneShots.selectSortie = -1;
-
+    for (const k of Object.keys(ones)) ones[k] = k === 'selectSortie' ? -1 : false;
     return out;
   }
 
